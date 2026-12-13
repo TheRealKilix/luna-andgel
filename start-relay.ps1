@@ -3,7 +3,6 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $stateDir = Join-Path $env:LOCALAPPDATA 'LunaAndgel'
 $dataDir = Join-Path $stateDir 'data'
-$pairingFile = Join-Path $stateDir 'pairing-code'
 $firebaseFile = Join-Path $stateDir 'firebase-service-account.json'
 $node = Get-Command node -ErrorAction Stop
 $nodeMajor = [int]((& $node.Source -p "process.versions.node.split('.')[0]").Trim())
@@ -12,13 +11,10 @@ if ($nodeMajor -lt 22) {
 }
 
 New-Item -ItemType Directory -Force -Path $stateDir, $dataDir | Out-Null
-if (Test-Path $pairingFile) {
-  $pairingCode = (Get-Content $pairingFile -Raw).Trim()
-} else {
-  $pairingCode = (& $node.Source -p "require('node:crypto').randomBytes(24).toString('base64url')").Trim()
-  [System.IO.File]::WriteAllText($pairingFile, $pairingCode, [System.Text.UTF8Encoding]::new($false))
+$obsoletePairingFile = Join-Path $stateDir 'pairing-code'
+if (Test-Path -LiteralPath $obsoletePairingFile) {
+  Remove-Item -LiteralPath $obsoletePairingFile -Force
 }
-if ($pairingCode.Length -lt 16) { throw "Code d'appairage invalide: $pairingFile" }
 
 if (-not (Test-Path (Join-Path $root 'node_modules\ws\package.json'))) {
   $npm = Get-Command npm -ErrorAction Stop
@@ -31,34 +27,42 @@ if (-not (Test-Path (Join-Path $root 'node_modules\ws\package.json'))) {
   }
 }
 
-$cloudflaredCommand = Get-Command cloudflared -ErrorAction SilentlyContinue
-if ($cloudflaredCommand) {
-  $cloudflared = $cloudflaredCommand.Source
+$tailscale = Get-Command tailscale -ErrorAction SilentlyContinue
+if (-not $tailscale) {
+  $tailscalePath = 'C:\Program Files\Tailscale\tailscale.exe'
+  if (Test-Path $tailscalePath) { $tailscale = Get-Item $tailscalePath }
+}
+if (-not $tailscale) { throw 'Tailscale est requis pour publier le relais en HTTPS prive.' }
+$tailscaleExecutable = $tailscale.Source
+if (-not $tailscaleExecutable) { $tailscaleExecutable = $tailscale.FullName }
+$tailnet = (& $tailscaleExecutable status --json | ConvertFrom-Json)
+if ($tailnet.BackendState -ne 'Running' -or -not $tailnet.Self.DNSName) {
+  throw 'Connecte ce PC a Tailscale avant de lancer le relais.'
+}
+$serve = (& $tailscaleExecutable serve status --json | ConvertFrom-Json)
+$listener = $serve.Web.PSObject.Properties | Where-Object { $_.Name.EndsWith(':10444') } | Select-Object -First 1
+$relayTarget = 'http://127.0.0.1:3001'
+if ($listener) {
+  $configuredTargets = @($listener.Value.Handlers.PSObject.Properties | ForEach-Object { $_.Value.Proxy })
+  if ($relayTarget -notin $configuredTargets) {
+    throw 'Le port HTTPS Tailscale 10444 est utilise par une autre route; aucune configuration existante n a ete modifiee.'
+  }
 } else {
-  $cloudflared = Join-Path $stateDir 'cloudflared.exe'
-  if (-not (Test-Path $cloudflared)) {
-    Write-Host 'Telechargement de cloudflared depuis les releases officielles Cloudflare...'
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest `
-      -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' `
-      -OutFile $cloudflared `
-      -UseBasicParsing
-  }
-  if ((Get-Item $cloudflared).Length -lt 1MB) {
-    throw "Le telechargement de cloudflared semble incomplet: $cloudflared"
-  }
+  & $tailscaleExecutable serve --bg --https=10444 --yes $relayTarget
+  if ($LASTEXITCODE -ne 0) { throw 'Impossible de configurer Tailscale Serve sur le port 10444.' }
 }
 
 $oldEnvironment = @{}
-foreach ($name in @('DATA_DIR', 'PORT', 'PAIRING_CODE', 'GOOGLE_APPLICATION_CREDENTIALS')) {
+foreach ($name in @('DATA_DIR', 'PORT', 'HOST', 'PAIRING_CODE', 'GOOGLE_APPLICATION_CREDENTIALS')) {
   $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 
 $serverProcess = $null
 try {
   $env:DATA_DIR = $dataDir
-  $env:PORT = '3000'
-  $env:PAIRING_CODE = $pairingCode
+  $env:PORT = '3001'
+  $env:HOST = '127.0.0.1'
+  Remove-Item Env:PAIRING_CODE -ErrorAction SilentlyContinue
   Remove-Item Env:GOOGLE_APPLICATION_CREDENTIALS -ErrorAction SilentlyContinue
   if (Test-Path $firebaseFile) { $env:GOOGLE_APPLICATION_CREDENTIALS = $firebaseFile }
 
@@ -84,7 +88,7 @@ try {
       throw "Le relais local n'a pas demarre. $($log -join ' ')"
     }
     try {
-      $health = Invoke-RestMethod -Uri 'http://127.0.0.1:3000/health' -TimeoutSec 2
+      $health = Invoke-RestMethod -Uri 'http://127.0.0.1:3001/health' -TimeoutSec 2
       if ($health.ok) {
         $healthy = $true
         break
@@ -93,21 +97,18 @@ try {
       Start-Sleep -Seconds 1
     }
   }
-  if (-not $healthy) { throw 'Le relais local ne repond pas sur le port 3000.' }
+  if (-not $healthy) { throw 'Le relais local ne repond pas sur le port 3001.' }
 
   Write-Host ''
-  Write-Host 'Relais local demarre. Gardez cette fenetre ouverte.'
-  Write-Host 'Cloudflare va afficher une adresse https://....trycloudflare.com.'
-  Write-Host 'Entrez cette adresse (sans /health) dans les deux applications.'
+  Write-Host 'Relais local demarre uniquement sur localhost. Gardez cette fenetre ouverte.'
+  Write-Host "Adresse HTTPS privee : https://$($tailnet.Self.DNSName.TrimEnd('.')):10444"
+  Write-Host 'Cette adresse est accessible uniquement aux appareils autorises dans votre tailnet Tailscale.'
   Write-Host ''
-  Write-Host "Code d'appairage (a saisir une seule fois sur chaque telephone): $pairingCode"
-  Write-Host 'Gardez ce code prive. Il est conserve sur ce PC entre les redemarrages.'
+  Write-Host 'Les telephones choisissent leur profil Luna ou Andgel; aucun code partage n est requis.'
+  Write-Host 'L acces au relais est limite aux appareils autorises dans le tailnet Tailscale.'
   Write-Host ''
 
-  & $cloudflared tunnel --no-autoupdate --url 'http://127.0.0.1:3000'
-  if ($LASTEXITCODE -ne 0) {
-    throw 'Le tunnel Cloudflare s''est arrete avec une erreur.'
-  }
+  Wait-Process -Id $serverProcess.Id
 } finally {
   if ($serverProcess -and -not $serverProcess.HasExited) {
     Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue

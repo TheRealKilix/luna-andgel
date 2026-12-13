@@ -52,7 +52,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-            VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))
+            VERSION_CODE=$((GITHUB_RUN_NUMBER + 2000))
             LUNA_VERSION_CODE="$VERSION_CODE" npm run android:sync
             cd android
             chmod +x ./gradlew
@@ -61,7 +61,7 @@ jobs:
       - name: Prepare release metadata
         id: metadata
         run: |
-          VERSION_CODE=$((GITHUB_RUN_NUMBER + 1000))
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 2000))
           SHA256="$(sha256sum Luna-Andgel.apk | cut -d ' ' -f 1)"
           TAG="v${VERSION_NAME}-c${VERSION_CODE}"
           printf 'VersionCode: %s\nSHA256: %s\n' "$VERSION_CODE" "$SHA256" > release-notes.txt

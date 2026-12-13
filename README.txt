@@ -1,31 +1,30 @@
 LUNA & ANDGEL — V3 COUPLE SPACE
 ================================
 
-SOLUTION SIMPLE : RELAIS SUR UN PC WINDOWS
-------------------------------------------
-1) Installe Node.js 22 ou plus recent depuis https://nodejs.org/
-2) Dans ce dossier, double-clique sur Lancer-Relais.cmd.
-   Le script installe les dependances si necessaire et telecharge cloudflared
-   depuis les releases officielles Cloudflare s'il est absent.
-3) Garde la fenetre ouverte. Copie l'adresse https://....trycloudflare.com
-   affichee par cloudflared.
-4) Saisis le code d'appairage affiche dans la fenetre du PC une seule fois
-   sur chacun des telephones. Ensuite, chacun choisit son profil (Andgel ou
-   Luna); l'application retient l'appairage sur cet appareil.
-5) Le PC et la fenetre doivent rester allumes. Si le tunnel redemarre, copie
-   sa nouvelle adresse dans les deux applications. Les messages en attente
-   restent sur le PC.
+SOLUTION SIMPLE : RELAIS PRIVE TAILSCALE SUR UN PC WINDOWS
+----------------------------------------------------------
+1) Installe Node.js 22 ou plus recent et Tailscale sur le PC, puis connecte-le
+   au meme tailnet que les telephones.
+2) Dans ce dossier, double-clique sur Lancer-Relais.cmd. Le script installe
+   les dependances si necessaire, lie le relais a localhost:3001 et configure
+   Tailscale Serve HTTPS sur le port 10444 sans remplacer une route existante.
+3) Garde la fenetre ouverte. Saisis l'adresse HTTPS affichee (par exemple
+   https://nom-de-machine.tailnet.ts.net:10444) dans les deux applications.
+   L'APK utilise cette adresse par defaut.
+4) Dans chaque application, choisis le profil correspondant (Andgel ou Luna).
+   Aucun code partage n'est demande; l'acces au relais repose sur les ACL du
+   tailnet Tailscale.
+5) Le PC, le relais et Tailscale doivent rester actifs. Les messages en attente
+   restent sur le PC. Arrete le relais avec Ctrl+C dans la fenetre.
 
-Le relais et les messages en attente sont heberges sur le PC. Le tunnel gratuit
-Cloudflare fournit une adresse HTTPS/WSS temporaire pour que les telephones
-puissent joindre le PC depuis Internet; aucun compte Vercel ou base Redis n'est
-necessaire. L'adresse du tunnel et le code d'appairage sont prives; une fois
-appaire, l'application memorise le code. L'adresse temporaire change apres un
-redemarrage du tunnel. Cloudflare peut voir les adresses IP et les metadonnees;
-les contenus des messages restent chiffres par l'application.
-Pour ne pas utiliser de fournisseur de tunnel, il faut configurer manuellement
-le transfert de port du routeur et un certificat TLS public. Arrete le relais
-avec Ctrl+C dans la fenetre.
+Le relais et les messages en attente sont heberges sur le PC. Tailscale Serve
+fournit une adresse HTTPS/WSS accessible uniquement aux appareils autorises du
+tailnet; aucun port public ni compte Cloudflare/Vercel/Redis n'est requis.
+La selection du profil n'est pas une authentification individuelle: les
+appareils autorises par les ACL Tailscale peuvent se presenter comme Luna ou
+Andgel. Les messages restent chiffres de bout en bout par des cles locales a
+chaque application. Si AryxPortal gere deja Luna, lance-la depuis la carte Luna
+au lieu de demarrer une seconde instance avec ce script.
 
 FONCTIONS ET LIMITES
 - Les messages texte, photos, vocaux, réactions, réponses, accusés, dates,
@@ -74,7 +73,11 @@ Run `npm install` and then `npm run android:apk` on a machine with Java and the
 Android SDK installed. The installable debug APK is written to
 `Luna-Andgel.apk` in the project root. Install this same file on both phones;
 each phone keeps its selected profile and local encryption keys. It is a debug
-build for direct installation, not a Play Store release.
+build for direct installation, not a Play Store release. This source currently
+builds version 1.0.13 (code 1013). For a later local build, set
+`$env:LUNA_VERSION_CODE` and `$env:LUNA_VERSION_NAME` to values greater than the
+installed build before running the command. GitHub releases use their own
+increasing versionCode sequence.
 
 IMPORTANT
 ---------
@@ -83,14 +86,13 @@ IMPORTANT
   messages en attente, les cles publiques et les appareils FCM enregistres.
 - L'application doit rester ouverte pour le partage de position et le suivi
   des changements; Android peut suspendre le processus en arriere-plan.
-- Le tunnel gratuit est temporaire, sans garantie de disponibilite.
+- L'acces distant depend de la connexion Tailscale et des ACL du tailnet.
 
 DEPOT GITHUB ET MISES A JOUR APK
 --------------------------------
 Le depot et ses releases doivent etre publics pour que l'application puisse
 verifier les mises a jour sans stocker de jeton GitHub dans le telephone.
-Le code d'appairage, les cles Firebase et le fichier de signature ne sont pas
-publies dans le depot.
+Les cles Firebase et le fichier de signature ne sont pas publies dans le depot.
 
 Depuis PowerShell, dans le dossier du projet:
   cd "$env:USERPROFILE\Desktop\Projet\luna-andgel"

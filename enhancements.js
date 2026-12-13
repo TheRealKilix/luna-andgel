@@ -60,34 +60,8 @@ send = async function (message) {
 
 const originalHandle = handle;
 handle = async function (message) {
-  if (message.t === 'bad') {
-    pairingRejected = true;
-    L.removeItem('pairingCode');
-    $('#pairingCode').hidden = false;
-    $('#pairingCode').value = '';
-    $('#app').hidden = true;
-    $('#app').style.display = 'none';
-    $('#lock').style.display = 'flex';
-    $('#err').textContent = 'Code incorrect. Recopie le code affiché dans la fenêtre du relais.';
-    return;
-  }
   await originalHandle(message);
   if (message.t === 'peer' && L.pushToken) registerPushToken();
-};
-
-const originalConnection = conn;
-conn = function () {
-  if (pairingRejected) return;
-  originalConnection();
-  if (!ws) return;
-  const socket = ws;
-  const onMessage = socket.onmessage;
-  socket.onmessage = event => {
-    try {
-      if (JSON.parse(event.data).t === 'bad') pairingRejected = true;
-    } catch {}
-    onMessage.call(socket, event);
-  };
 };
 
 function recordsEqual(a, b) {

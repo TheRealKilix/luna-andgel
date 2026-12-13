@@ -12,9 +12,17 @@ relayInput.autocomplete = 'url';
 relayInput.placeholder = 'https://votre-relais.example';
 relayInput.setAttribute('aria-label', 'Adresse HTTPS du relais');
 const relayEndpoint = document.querySelector('meta[name="relay-endpoint"]')?.content || '';
-relayInput.value = localStorage.getItem('relay-url') ||
-  (nativeRelay ? '' : location.origin + relayEndpoint);
-if (!nativeRelay && !localStorage.getItem('relay-url')) {
+const nativeRelayDefault = document.querySelector('meta[name="relay-default"]')?.content || '';
+const defaultRelay = nativeRelay ? nativeRelayDefault : location.origin + relayEndpoint;
+const storedRelay = localStorage.getItem('relay-url');
+let storedRelayIsSecure = false;
+try {
+  storedRelayIsSecure = ['https:', 'wss:'].includes(new URL(storedRelay).protocol);
+} catch {
+  storedRelayIsSecure = false;
+}
+relayInput.value = window.normalizeRelayUrl(storedRelayIsSecure ? storedRelay : defaultRelay);
+if (relayInput.value && relayInput.value !== storedRelay) {
   localStorage.setItem('relay-url', relayInput.value);
 }
 const relayHelp = document.createElement('small');
@@ -30,9 +38,7 @@ relayInput.addEventListener('change', () => {
     return;
   }
   try {
-    const url = new URL(value);
-    if (!['https:', 'wss:'].includes(url.protocol)) throw new Error();
-    localStorage.setItem('relay-url', url.origin + url.pathname.replace(/\/+$/, ''));
+    localStorage.setItem('relay-url', window.normalizeRelayUrl(value));
   } catch {
     relayInput.setCustomValidity('Entre une adresse de relais valide.');
     relayInput.reportValidity();
