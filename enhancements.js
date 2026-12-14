@@ -12,6 +12,8 @@ let ownLocation = null;
 let peerLocation = null;
 let peerLocationAt = 0;
 let pushListenersInstalled = false;
+let notificationRegistrationError = '';
+const pendingHeartAcks = new Map();
 
 function notificationPrefs() {
   try {
@@ -39,8 +41,22 @@ send = async function (message) {
     toast('La connexion sécurisée avec Luna et Andgel n’est pas encore prête.');
     return false;
   }
+  let clientId = '';
   try {
-    const clientId = b64(rnd(10));
+    clientId = b64(rnd(10));
+    const acknowledgement = message.k === 'h'
+      ? new Promise(resolve => {
+        const timer = setTimeout(() => {
+          pendingHeartAcks.delete(clientId);
+          resolve('timeout');
+        }, 8000);
+        pendingHeartAcks.set(clientId, result => {
+          clearTimeout(timer);
+          pendingHeartAcks.delete(clientId);
+          resolve(result);
+        });
+      })
+      : null;
     if (message.k === 'm') transportMap[clientId] = message.id;
     let payload = JSON.stringify(message);
     payload += ' '.repeat((512 - new Blob([payload]).size % 512) % 512);
@@ -50,8 +66,18 @@ send = async function (message) {
       ...(notificationCategory(message) ? { category: notificationCategory(message) } : {}),
       d: await seal(key, E.encode(payload))
     }));
+    if (acknowledgement) {
+      const result = await acknowledgement;
+      if (result !== 'accepted') {
+        toast(result === 'queuefull'
+          ? 'Le relais est plein. Le cœur n’a pas été envoyé.'
+          : 'Le relais n’a pas confirmé le cœur. Vérifie la connexion.');
+        return false;
+      }
+    }
     return true;
   } catch (error) {
+    pendingHeartAcks.get(clientId)?.('timeout');
     console.error('Envoi du message impossible', error);
     toast('Envoi impossible. Vérifie la connexion et réessaie.');
     return false;
@@ -60,8 +86,42 @@ send = async function (message) {
 
 const originalHandle = handle;
 handle = async function (message) {
+  if (message.t === 'queuefull') {
+    const resolveAck = pendingHeartAcks.get(message.clientId);
+    if (resolveAck) resolveAck('queuefull');
+    else toast('La file de messages est pleine. Réessaie après réception des messages en attente.');
+    return;
+  }
+  if (message.t === 'accepted') pendingHeartAcks.get(message.clientId)?.('accepted');
+  if (message.t === 'peer') {
+    L.pushAvailable = message.pushAvailable === true;
+    if (!L.pushAvailable) L.pushRegistered = false;
+  }
   await originalHandle(message);
-  if (message.t === 'peer' && L.pushToken) registerPushToken();
+  if (message.t === 'peer' && L.pushAvailable && L.pushToken) registerPushToken();
+  if (message.t === 'pushRegistered') {
+    L.pushRegistered = message.available === true;
+    notificationRegistrationError = '';
+    updateNotificationStatus();
+  }
+};
+const originalStatus = status;
+status = function (message) {
+  if (message.startsWith('Relais hors ligne') || message.startsWith('Connexion au relais en erreur')) {
+    peerOnline = false;
+  }
+  originalStatus(message);
+};
+updateStatus = function () {
+  const state = ws?.readyState;
+  const relay = state === WebSocket.OPEN ? 'Relais connecté'
+    : state === WebSocket.CONNECTING ? 'Connexion au relais…' : 'Relais déconnecté';
+  const secure = key ? 'Chiffré 🔒' : 'Sécurité en attente';
+  const peer = peerOnline ? `${peerName()} en ligne 💗` : `${peerName()} hors ligne`;
+  const detail = base.includes('reconnexion') ? ' · reconnexion…'
+    : base.includes('en erreur') ? ' · erreur de connexion'
+      : base.includes('refusé') ? ' · profil refusé' : '';
+  $('#st').textContent = `${relay} · ${secure} · ${peer}${detail}`;
 };
 
 function recordsEqual(a, b) {
@@ -160,7 +220,6 @@ setPeer = async function (publicKey, accept) {
   if (ownLocation) {
     await send({ k: 'location', sharing: true, ...ownLocation, updatedAt: Date.now() });
   }
-  if (L.pushToken) registerPushToken();
 };
 
 const originalReceive = recv;
@@ -230,35 +289,13 @@ recv = async function (message) {
 };
 
 async function performVibration(pattern) {
-  const validPattern = (Array.isArray(pattern) ? pattern : [pattern])
-    .map(Number).filter(value => Number.isFinite(value) && value >= 0).map(value => Math.min(800, value));
-  if (!validPattern.length) throw new Error('Motif de vibration invalide.');
-
-  const platform = window.Capacitor?.getPlatform?.();
-  if (platform === 'android') {
-    const deviceHaptics = plugin('DeviceHaptics');
-    if (!deviceHaptics?.vibrate) {
-      throw new Error('Le module Android de vibration est absent de cette version.');
-    }
-    await deviceHaptics.vibrate({ pattern: validPattern });
-    return;
-  }
-
-  const haptics = plugin('Haptics');
-  if (platform === 'ios' && haptics?.vibrate) {
-    try {
-      for (let index = 0; index < validPattern.length; index++) {
-        const duration = validPattern[index];
-        if (index % 2) await new Promise(resolve => setTimeout(resolve, duration));
-        else if (duration) await haptics.vibrate({ duration });
-      }
-      return;
-    } catch (error) {
-      console.warn('Vibration Capacitor impossible, essai du navigateur', error);
-    }
-  }
-  if (platform !== 'ios' && typeof navigator.vibrate === 'function' && navigator.vibrate(validPattern)) return;
-  throw new Error('Vibration indisponible. Vérifie les réglages de vibration du téléphone.');
+  if (!window.LunaHaptics?.performVibration) throw new Error('Le module de vibration est absent de cette version.');
+  return window.LunaHaptics.performVibration(pattern, {
+    platform: window.Capacitor?.getPlatform?.(),
+    haptics: plugin('Haptics'),
+    deviceHaptics: plugin('DeviceHaptics'),
+    browserVibrate: typeof navigator.vibrate === 'function' ? navigator.vibrate.bind(navigator) : null
+  });
 }
 
 vibe = function (pattern, showNotice = false) {
@@ -763,7 +800,12 @@ renderFeature = function () {
   }
   if (featureState.type === 'notifications') {
     $('#featureTitle').textContent = 'Notifications';
-    panel.innerHTML = '<p>Les notifications à application fermée nécessitent la configuration Firebase décrite dans le guide.</p>';
+    const status = document.createElement('p');
+    status.id = 'notificationStatus';
+    status.className = 'notificationStatus';
+    status.setAttribute('role', 'status');
+    status.textContent = notificationStatusText();
+    panel.append(status);
     const prefs = notificationPrefs();
     const labels = { message: 'Messages', voice: 'Vocaux', affection: 'Cœurs et câlins', reaction: 'Réponses et réactions', date: 'Dates importantes', game: 'Jeux et défis' };
     for (const category of pushCategories) {
@@ -778,6 +820,21 @@ renderFeature = function () {
 };
 
 function openFeatureWithState(type) { hideMenu(); $('#settings').classList.remove('open'); featureState = { type, prompt: '', choice: null }; renderFeature(); $('#featureModal').classList.add('open'); }
+const initialFeatureClick = $('#featureContent').onclick;
+$('#featureContent').onclick = async event => {
+  const button = event.target.closest('[data-action="sendHug"]');
+  if (!button) return initialFeatureClick?.call($('#featureContent'), event);
+  event.preventDefault();
+  const heartSent = await send({ k: 'h' });
+  if (!heartSent) return;
+  vibe([100, 60, 180, 80, 300], true);
+  showHeart();
+  const messageSent = await outgoing({ text: featureState.prompt });
+  if (messageSent) {
+    closeFeature();
+    toast('Câlin envoyé 💗');
+  }
+};
 const oldFeatureClick = $('#featureContent').onclick;
 $('#featureContent').addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
@@ -1092,47 +1149,151 @@ function plugin(name) {
   });
 }
 function notifyIfPushUnavailable(title, body, category) {
-  if (!L.pushToken) void showNativeNotification(title, body, category);
+  if (L.pushAvailable !== true || L.pushRegistered !== true) {
+    void showNativeNotification(title, body, category);
+  }
 }
-async function registerPushToken() {
-  if (!L.pushToken || !ws || ws.readyState !== WebSocket.OPEN) return;
-  ws.send(JSON.stringify({ t: 'pushRegister', token: L.pushToken, preferences: notificationPrefs() }));
+function registerPushToken() {
+  if (L.pushAvailable !== true || !L.pushToken || !ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify({ t: 'pushRegister', token: L.pushToken, preferences: notificationPrefs() }));
+  } catch (error) {
+    notificationRegistrationError = 'Le relais n’a pas confirmé l’enregistrement des notifications.';
+    console.error('Enregistrement du jeton push impossible', error);
+    updateNotificationStatus();
+  }
 }
-async function showNativeNotification(title, body, category) {
-  if (notificationPrefs()[category] === false || !document.hidden) return;
+async function showNativeNotification(title, body, category, force = false) {
+  if (notificationPrefs()[category] === false || (!force && !document.hidden)) return;
   const notifications = plugin('LocalNotifications');
   try {
     if (notifications?.schedule) {
       const permission = await notifications.checkPermissions();
       if (permission.display !== 'granted') return;
-      await notifications.schedule({ notifications: [{ id: Date.now() % 2147483647, title, body, schedule: { at: new Date(Date.now() + 1000) } }] });
+      await notifications.schedule({ notifications: [{
+        id: Math.max(1, Date.now() % 2147483647),
+        title,
+        body,
+        channelId: window.LunaNotificationConfig?.channelForCategory(category) || 'luna_messages',
+        schedule: { at: new Date(Date.now() + 1000), allowWhileIdle: true }
+      }] });
     } else if (window.Notification?.permission === 'granted') {
-      new Notification(title, { body });
+      new window.Notification(title, { body });
     }
-  } catch (error) { console.error('Notification locale impossible', error); }
+  } catch (error) {
+    notificationRegistrationError = 'Une notification locale n’a pas pu être affichée.';
+    console.error('Notification locale impossible', error);
+    updateNotificationStatus();
+    if (force) toast('Impossible d’afficher la notification sur ce téléphone.');
+  }
+}
+function notificationStatusText() {
+  if (notificationRegistrationError) return notificationRegistrationError;
+  if (L.localNotificationPermission !== 'granted') {
+    return 'Autorise les notifications sur ce téléphone pour recevoir les alertes locales.';
+  }
+  if (L.pushAvailable !== true) {
+    return 'Le relais n’a pas FCM configuré. Les alertes locales fonctionnent seulement tant que l’application reste connectée; elles ne peuvent pas réveiller une application fermée.';
+  }
+  if (L.pushRegistered === true) return 'Notifications FCM enregistrées sur ce téléphone. Les cœurs utilisent un canal avec vibration dédiée.';
+  return 'FCM est configuré sur le relais, mais ce téléphone doit encore enregistrer ses notifications.';
+}
+function updateNotificationStatus() {
+  const status = $('#notificationStatus');
+  if (status) status.textContent = notificationStatusText();
+}
+async function createNotificationChannels(local, push) {
+  if (window.Capacitor?.getPlatform?.() !== 'android') return;
+  const channels = window.LunaNotificationConfig?.channels?.() || [];
+  for (const channel of channels) {
+    if (local?.createChannel) await local.createChannel(channel);
+    if (push?.createChannel) await push.createChannel(channel);
+  }
 }
 async function enablePush() {
   const push = plugin('PushNotifications'), local = plugin('LocalNotifications');
-  if (!push) { toast('Le module Android de notifications n’est pas inclus dans cet APK.'); return; }
   try {
-    if (!pushListenersInstalled) {
-      pushListenersInstalled = true;
-      await push.addListener('registration', token => { L.pushToken = token.value; void registerPushToken(); });
-      await push.addListener('registrationError', error => { console.error('Inscription push impossible', error); toast('Notifications indisponibles : vérifie la configuration Firebase.'); });
-      await push.addListener('pushNotificationReceived', notification => {
-        if (!document.hidden) return;
-      });
-    }
-    const permission = await push.checkPermissions();
-    const receive = permission.receive === 'granted' ? permission : await push.requestPermissions();
-    if (receive.receive !== 'granted') { toast('Autorisation de notification refusée.'); return; }
     if (local) {
-      const localPermission = await local.checkPermissions();
-      if (localPermission.display !== 'granted') await local.requestPermissions();
+      let permission = await local.checkPermissions();
+      if (permission.display !== 'granted') permission = await local.requestPermissions();
+      if (permission.display !== 'granted') {
+        L.localNotificationPermission = 'denied';
+        updateNotificationStatus();
+        toast('Autorise les notifications Luna & Andgel dans les réglages Android.');
+        return;
+      }
+      L.localNotificationPermission = 'granted';
+    } else if (window.Notification) {
+      const permission = window.Notification.permission === 'granted'
+        ? 'granted'
+        : await window.Notification.requestPermission();
+      L.localNotificationPermission = permission;
+      if (permission !== 'granted') {
+        updateNotificationStatus();
+        toast('Autorise les notifications dans les réglages du navigateur.');
+        return;
+      }
+    } else {
+      L.localNotificationPermission = 'unavailable';
+      updateNotificationStatus();
+      toast('Ce téléphone ne fournit pas de module de notifications.');
+      return;
     }
-    await push.register();
-    toast('Demande d’activation envoyée à Android.');
-  } catch (error) { console.error('Activation des notifications impossible', error); toast('Notifications non configurées sur ce téléphone.'); }
+
+    const remotePush = L.pushAvailable === true &&
+      window.Capacitor?.getPlatform?.() === 'android' && push;
+    await createNotificationChannels(local, remotePush);
+    if (remotePush) {
+      if (!pushListenersInstalled) {
+        pushListenersInstalled = true;
+        await push.addListener('registration', token => {
+          L.pushToken = token.value;
+          L.pushRegistered = false;
+          notificationRegistrationError = '';
+          void registerPushToken();
+          updateNotificationStatus();
+        });
+        await push.addListener('registrationError', error => {
+          notificationRegistrationError = 'Inscription FCM impossible; les alertes locales restent disponibles.';
+          console.error('Inscription push impossible', error);
+          updateNotificationStatus();
+          toast('FCM n’a pas pu inscrire ce téléphone. Les alertes locales restent activées.');
+        });
+        await push.addListener('pushNotificationReceived', notification => {
+          if (ws?.readyState === WebSocket.OPEN) return;
+          const category = pushCategories.includes(notification.data?.category)
+            ? notification.data.category : 'message';
+          void showNativeNotification(
+            notification.title || 'Luna & Andgel',
+            notification.body || 'Une nouvelle activité vous attend.',
+            category,
+            true
+          );
+        });
+      }
+      const permission = await push.checkPermissions();
+      const receive = permission.receive === 'granted' ? permission : await push.requestPermissions();
+      if (receive.receive !== 'granted') {
+        notificationRegistrationError = 'Permission FCM refusée; les alertes locales restent disponibles.';
+        updateNotificationStatus();
+        toast('Permission des notifications système refusée.');
+        return;
+      }
+      await push.register();
+      notificationRegistrationError = '';
+      updateNotificationStatus();
+      toast('Notifications locales activées; inscription FCM en cours.');
+    } else {
+      L.pushRegistered = false;
+      updateNotificationStatus();
+      toast('Alertes locales activées. Pour être averti quand l’application est fermée, configure FCM sur le relais.');
+    }
+  } catch (error) {
+    notificationRegistrationError = 'Activation des notifications impossible sur ce téléphone.';
+    console.error('Activation des notifications impossible', error);
+    updateNotificationStatus();
+    toast(error.message || 'Notifications non configurées sur ce téléphone.');
+  }
 }
 
 const previousOpenFeature = openFeature;
@@ -1164,7 +1325,7 @@ const prefChangeHandler = event => {
   const category = event.target.dataset.notification;
   if (!pushCategories.includes(category)) return;
   const prefs = notificationPrefs(); prefs[category] = event.target.checked;
-  L.setItem('notification-prefs', JSON.stringify(prefs)); void registerPushToken();
+  L.setItem('notification-prefs', JSON.stringify(prefs)); registerPushToken();
 };
 $('#featureContent').addEventListener('change', prefChangeHandler, true);
 
@@ -1546,18 +1707,30 @@ distanceLabel.onclick = () => openFeatureWithState('distance');
 updateDistanceLabel();
 
 const sendButton = $('#snd');
-const originalSendClick = sendButton.onclick;
 let sendHoldTimer = null;
 let sendHoldTriggered = false;
+let messageSendInProgress = false;
 sendButton.title = 'Maintenir 1,2 seconde pour programmer le message';
 sendButton.setAttribute('aria-label', 'Envoyer — maintenir pour programmer');
-sendButton.onclick = event => {
+sendButton.onclick = async event => {
   if (sendHoldTriggered) {
     event.preventDefault();
     sendHoldTriggered = false;
     return;
   }
-  originalSendClick.call(sendButton, event);
+  const input = $('#msg'), text = input.value.trim();
+  if (!text || messageSendInProgress) return;
+  messageSendInProgress = true;
+  sendButton.disabled = true;
+  try {
+    if (await outgoing({ text }) && input.value.trim() === text) {
+      input.value = '';
+      resizeText();
+    }
+  } finally {
+    messageSendInProgress = false;
+    sendButton.disabled = false;
+  }
 };
 sendButton.addEventListener('pointerdown', event => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
@@ -1577,6 +1750,47 @@ sendButton.addEventListener('pointerdown', event => {
 for (const eventName of ['pointerup', 'pointercancel', 'pointerleave']) {
   sendButton.addEventListener(eventName, () => clearTimeout(sendHoldTimer));
 }
+
+$('#hb').onclick = async () => {
+  const button = $('#hb');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    if (!await send({ k: 'h' })) return;
+    vibe([100, 60, 180, 80, 300], true);
+    showHeart();
+    toast('Un cœur envoyé 💗');
+  } finally {
+    button.disabled = false;
+  }
+};
+
+$('#photoSend').onclick = async () => {
+  if (!photoDraft) return;
+  const text = $('#photoCaption').value.trim();
+  const once = $('#photoOnce').checked;
+  const messageId = b64(rnd(9));
+  const sent = await outgoing({
+    id: messageId,
+    img: photoDraft,
+    once,
+    text: text || (once ? '📸 Photo à vue unique' : ''),
+    photoOnce: once ? 1 : 0,
+    photoMarker: once ? 1 : 0
+  });
+  if (!sent) return;
+  closePhotoComposer();
+  $('#once').checked = false;
+  if (once) {
+    const message = hist.find(item => item.id === messageId && item.f === me);
+    if (message) {
+      message.once = 1;
+      message.img = null;
+      save();
+      draw();
+    }
+  }
+};
 
 function renderUpdateOffer(versionName, apkUrl, sha256, ready = false, failed = false) {
   if (ready) setAppUpdateStatus(`${versionName} téléchargée. Confirme son installation dans Android.`, 'ready');

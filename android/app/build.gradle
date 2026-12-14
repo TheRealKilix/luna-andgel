@@ -1,9 +1,9 @@
 apply plugin: 'com.android.application'
 
 def appVersionCode = project.findProperty("VERSION_CODE")?.toString()?.toInteger() ?:
-    (System.getenv("LUNA_VERSION_CODE")?.toInteger() ?: 1013)
+    (System.getenv("LUNA_VERSION_CODE")?.toInteger() ?: 1014)
 def appVersionName = project.findProperty("VERSION_NAME")?.toString() ?:
-    (System.getenv("LUNA_VERSION_NAME") ?: "1.0.13")
+    (System.getenv("LUNA_VERSION_NAME") ?: "1.0.14")
 def releaseStorePath = System.getenv('ANDROID_KEYSTORE_PATH')
 def releaseSigningConfigured = releaseStorePath &&
     System.getenv('ANDROID_KEYSTORE_PASSWORD') &&

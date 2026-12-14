@@ -12,7 +12,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     env:
-      VERSION_NAME: 1.0.${{ github.run_number }}
+      VERSION_NAME: 1.1.${{ github.run_number }}
       LUNA_GITHUB_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4

@@ -10,8 +10,8 @@ fs.mkdirSync(webDir, { recursive: true });
 
 const page = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const repository = process.env.LUNA_GITHUB_REPO || process.env.GITHUB_REPOSITORY || 'TheRealKilix/luna-andgel';
-const versionCode = Number(process.env.LUNA_VERSION_CODE || process.env.VERSION_CODE || 1013);
-const versionName = process.env.LUNA_VERSION_NAME || process.env.VERSION_NAME || '1.0.13';
+const versionCode = Number(process.env.LUNA_VERSION_CODE || process.env.VERSION_CODE || 1014);
+const versionName = process.env.LUNA_VERSION_NAME || process.env.VERSION_NAME || '1.0.14';
 const headAssets = [
   '<meta name="relay-endpoint" content="/api/ws">',
   '<meta name="relay-default" content="https://ideapadgaming.tailbc57c4.ts.net:10444/api/ws">',
@@ -31,7 +31,7 @@ fs.writeFileSync(
   versionedPage.replace('</head>', `${headAssets}</head>`)
 );
 
-for (const file of ['manifest.webmanifest', 'app-icon.svg', 'app-icons.css', 'relay-url.js', 'pwa.js', 'enhancements.js', 'sw.js']) {
+for (const file of ['manifest.webmanifest', 'app-icon.svg', 'app-icons.css', 'relay-url.js', 'pwa.js', 'notification-config.js', 'haptics.js', 'enhancements.js', 'sw.js']) {
   fs.copyFileSync(path.join(root, file), path.join(webDir, file));
 }
 

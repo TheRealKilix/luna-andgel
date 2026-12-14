@@ -56,10 +56,15 @@ Pour que les APK publiees par GitHub incluent FCM, ajoute aussi le secret
 `GOOGLE_SERVICES_JSON_BASE64` au depot, avec le contenu Base64 de
 `android\app\google-services.json`. Le compte Admin SDK reste uniquement sur
 le PC du relais.
-Le relais envoie uniquement un texte generique et la categorie de notification;
-le contenu des messages ne quitte pas le chiffrement de bout en bout.
-Si FCM n'est pas configure, les notifications Android en arriere-plan ne sont
-pas disponibles.
+Le relais envoie uniquement un texte generique, une categorie et un identifiant
+de canal Android; le contenu des messages ne quitte pas le chiffrement de bout
+en bout. Les coeurs et calins utilisent un canal de notification avec vibration
+dediee. L'ecran Options > Notifications affiche l'etat reel du relais et du
+telephone.
+Sans FCM, les alertes locales fonctionnent seulement si l'application est
+autorisee a notifier et si elle recoit encore les messages du relais. Android
+peut suspendre cette connexion; aucune notification ne peut reveiller
+l'application fermee sans la configuration Firebase ci-dessus.
 
 
 The PC method does not use Vercel or Redis. Persistent relay data is kept under
@@ -74,10 +79,10 @@ Android SDK installed. The installable debug APK is written to
 `Luna-Andgel.apk` in the project root. Install this same file on both phones;
 each phone keeps its selected profile and local encryption keys. It is a debug
 build for direct installation, not a Play Store release. This source currently
-builds version 1.0.13 (code 1013). For a later local build, set
+builds version 1.0.14 (code 1014). For a later local build, set
 `$env:LUNA_VERSION_CODE` and `$env:LUNA_VERSION_NAME` to values greater than the
-installed build before running the command. GitHub releases use their own
-increasing versionCode sequence.
+installed build before running the command. GitHub releases use a separate
+increasing versionCode sequence and the 1.1.x version line.
 
 IMPORTANT
 ---------
