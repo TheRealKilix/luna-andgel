@@ -312,7 +312,7 @@ $('#vibrationTest').onclick = async () => {
   try {
     await performVibration([100, 60, 180, 80, 300]);
     toast(window.Capacitor?.getPlatform?.() === 'android'
-      ? 'Commande envoyée au vibreur Android.'
+      ? 'Android a accepté la commande. Si rien ne vibre, vérifie les réglages de vibration du téléphone.'
       : 'Commande de vibration envoyée.');
   } catch (error) {
     console.error('Test de vibration impossible', error);

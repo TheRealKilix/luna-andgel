@@ -26,8 +26,11 @@ public class DeviceHapticsPlugin extends Plugin {
             vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
         }
         if (vibrator == null || !vibrator.hasVibrator()) {
-            call.reject("Ce téléphone ne possède pas de moteur de vibration.");
-            return;
+            vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator == null || !vibrator.hasVibrator()) {
+                call.reject("Ce téléphone ne possède pas de moteur de vibration.");
+                return;
+            }
         }
 
         JSArray values = call.getArray("pattern");
@@ -43,7 +46,7 @@ public class DeviceHapticsPlugin extends Plugin {
             for (int i = 0; i < values.length(); i++) {
                 pattern[i + 1] = Math.max(0, Math.min(800, values.getLong(i)));
                 if ((i + 1) % 2 == 1 && pattern[i + 1] > 0) {
-                    amplitudes[i + 1] = 180;
+                    amplitudes[i + 1] = VibrationEffect.DEFAULT_AMPLITUDE;
                     hasPulse = true;
                 }
             }
