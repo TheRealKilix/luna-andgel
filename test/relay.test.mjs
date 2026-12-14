@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const normalizeRelayUrl = require("../relay-url.js");
+const resolveRelayUrl = normalizeRelayUrl.resolveRelayUrl;
 
 test("relay URL accepts the Tailscale origin and appends the WebSocket endpoint", () => {
   assert.equal(
@@ -22,6 +23,13 @@ test("relay URL accepts the Tailscale origin and appends the WebSocket endpoint"
     "https://ideapadgaming.tailbc57c4.ts.net:10444/api/ws",
   );
   assert.throws(() => normalizeRelayUrl("http://ideapadgaming.tailbc57c4.ts.net:10444"), /HTTPS or WSS/);
+});
+
+test("native app migrates an old relay URL once and preserves a later explicit choice", () => {
+  const defaultRelay = "https://ideapadgaming.tailbc57c4.ts.net:10444/api/ws";
+  assert.equal(resolveRelayUrl("https://old-relay.example/api/ws", defaultRelay, true), defaultRelay);
+  assert.equal(resolveRelayUrl("https://custom-relay.example/api/ws", defaultRelay), "https://custom-relay.example/api/ws");
+  assert.equal(resolveRelayUrl("not a URL", defaultRelay), defaultRelay);
 });
 
 test("Android messaging UI asks only for profile and removes the old shared code", async () => {

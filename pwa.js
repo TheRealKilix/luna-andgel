@@ -15,16 +15,13 @@ const relayEndpoint = document.querySelector('meta[name="relay-endpoint"]')?.con
 const nativeRelayDefault = document.querySelector('meta[name="relay-default"]')?.content || '';
 const defaultRelay = nativeRelay ? nativeRelayDefault : location.origin + relayEndpoint;
 const storedRelay = localStorage.getItem('relay-url');
-let storedRelayIsSecure = false;
-try {
-  storedRelayIsSecure = ['https:', 'wss:'].includes(new URL(storedRelay).protocol);
-} catch {
-  storedRelayIsSecure = false;
-}
-relayInput.value = window.normalizeRelayUrl(storedRelayIsSecure ? storedRelay : defaultRelay);
+const relayMigrationKey = 'luna-relay-url-migrated';
+const migrateRelay = nativeRelay && localStorage.getItem(relayMigrationKey) !== 'true';
+relayInput.value = window.resolveRelayUrl(storedRelay, defaultRelay, migrateRelay);
 if (relayInput.value && relayInput.value !== storedRelay) {
   localStorage.setItem('relay-url', relayInput.value);
 }
+if (migrateRelay) localStorage.setItem(relayMigrationKey, 'true');
 const relayHelp = document.createElement('small');
 relayHelp.className = 'relay-help';
 relayHelp.textContent = 'Même adresse sur les deux téléphones (HTTPS requis).';

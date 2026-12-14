@@ -9,9 +9,21 @@ function normalizeRelayUrl(value) {
   return url.origin + pathname;
 }
 
+function resolveRelayUrl(stored, fallback, resetStored = false) {
+  const defaultUrl = normalizeRelayUrl(fallback);
+  if (resetStored || typeof stored !== 'string' || !stored.trim()) return defaultUrl;
+  try {
+    return normalizeRelayUrl(stored);
+  } catch {
+    return defaultUrl;
+  }
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = normalizeRelayUrl;
+  module.exports.resolveRelayUrl = resolveRelayUrl;
 }
 if (typeof window !== 'undefined') {
   window.normalizeRelayUrl = normalizeRelayUrl;
+  window.resolveRelayUrl = resolveRelayUrl;
 }
